@@ -27,7 +27,7 @@ Next run the following commands to enter the Tempest 2000 repository and downoad
 ```sh
 cd tempest2k
 git clone git@github.com:mwenge/rmac.git
-git clone http://tiddly.mooo.com:5000/rln/rln.git
+git clone http://tiddly.mooo.com:5000/rln/rln.git # or https://github.com/mwenge/rln.git
 ```
 
 Now you can build the toolchain, as follows:
