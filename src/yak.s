@@ -1109,6 +1109,8 @@ ego:
         jsr (a0)                   ; Run the 'it' routine which will invoke the 'mainloop'.
     
         clr _pauen                 ; Disable pause.
+        cmp.l #mandy,_demo         ; Entering VLM mode from pause?
+        beq dloop                  ; Jump directly to mandy regardless of mode.
         tst gb                     ; Have we finished the game and earned beastly mode?
         bne dobeastly              ; If so, set up beastly mode and start a new game.
         tst auto                   ; Are we in demo mode?
@@ -2005,13 +2007,207 @@ ccnt3: sub #4,d0
         rts
     
 ; *******************************************************************
+; mandy / fxsel
+; Re-enabled Pause Mode VLM / Effects Editor menu.
+; Entered from Pause mode by pressing Option (_demo = #mandy).
+; Press Option or '*' inside any effect to return to this menu.
+; *******************************************************************
+mandy:
+        clr _pauen                 ; Disable pause while in VLM mode.
+        clr pauen
+        clr pawsed
+        clr.l paws
+        clr numin                  ; Start on VLM menu page 0.
+        bsr vlm_waitrel            ; Wait for Option / '*' / fire buttons release.
+
+fxsel:
+        tst z                      ; Hard reset requested?
+        bne vlm_exit
+        move.l #rrts,routine
+        move.l #rrts,fx
+        clr sync
+        jsr InitBeasties           ; Clear HUD overlay and all extra beasties.
+        bsr settrue                ; Set slot 0 to 16-bit full-screen object.
+        jsr ssys                   ; Copy sysflags to GPU.
+        move.l #192,xcent          ; Set 3D projection centre (NTSC/PAL safe).
+        move.l #120,d6
+        add palfix2,d6
+        move.l d6,ycent
+        move.l #$f80000,delta_i    ; Reset feedback intensity fade to default.
+        move #6,npolys             ; Reset polygon count to default.
+        move.l #optiondraw,demo_routine
+        clr.l pongx
+        clr.l pongy
+        clr.l pongz
+        clr.l pc_1
+        clr.l pc_2
+
+        move numin,d0              ; Select option table for current page (0..2).
+        lsl #2,d0
+        lea vlm_pages,a0
+        move.l 0(a0,d0.w),the_option
+        clr selected
+        move #4,selectable         ; 5 options per page (0..4).
+        jsr do_choose              ; Display VLM menu and get player choice.
+        tst z                      ; Hard reset requested while in menu?
+        bne vlm_exit
+
+        tst numin                  ; Page 0, item 4 = Exit VLM back to game.
+        bne vlm_notex
+        cmp #4,selected
+        beq vlm_exit
+
+vlm_notex:
+        bsr vlm_waitrel            ; Debounce fire button before starting effect.
+        move numin,d0              ; Compute flat index = numin * 5 + selected.
+        move d0,d1
+        lsl #2,d0
+        add d1,d0
+        add selected,d0
+        lsl #2,d0                  ; * 4 bytes per longword pointer.
+        lea vlm_funcs,a0
+        move.l 0(a0,d0.w),a0
+        cmpa.l #vlm_next,a0        ; Skip screen clears on page switch.
+        beq vlm_call
+        cmpa.l #vlm_page0,a0
+        beq vlm_call
+        move.l a0,-(a7)            ; Clear both framebuffers for a clean effect start.
+        move.l #screen1,a0
+        jsr clrscreen
+        move.l #screen2,a0
+        jsr clrscreen
+        move.l (a7)+,a0
+vlm_call:
+        jsr (a0)                   ; Run selected effect or page switch.
+        bsr vlm_waitrel            ; Debounce Option / '*' / fire on return.
+        bra fxsel
+
+vlm_next:
+        add #1,numin
+        rts
+
+vlm_page0:
+        clr numin
+        rts
+
+vlm_exit:
+        move.l #rrts,routine
+        move.l #rrts,fx
+        clr sync
+        jsr InitBeasties           ; Clean up object list.
+        bsr settrue                ; Restore slot 0 full-screen 16-bit object.
+        move.l #screen1,a0
+        jsr clrscreen
+        move.l #screen2,a0
+        jsr clrscreen
+        move.l #screen3,a0
+        jsr clrscreen              ; Clear HUD overlay screen.
+        move.l #$f80000,delta_i    ; Restore default fade.
+        move #6,npolys             ; Restore default polygon count.
+        move.l #gamefx,fx          ; Restore game starfield/fx routine.
+        move.l #it,_demo           ; Restore main gameplay routine for dloop.
+        rts
+
+vlm_waitrel:
+        tst z                      ; Do not hang if hard reset is held.
+        bne vlm_wr_done
+        move.l pad_now,d0
+        or.l pad_now+4,d0
+        and.l #allbutts|optionbutton|$00010000,d0
+        bne vlm_waitrel
+vlm_wr_done:
+        rts
+
+vlm_mandel:
+        jsr InitBeasties
+        move #-1,db_on             ; Disable 16-bit double-buffer swap.
+        move.l #screen3,gpu_screen
+        lea in_buf,a0
+        move.l #-$4666,(a0)+       ; cx = -2.20 in 3.13 fixed point
+        move.l #-$2800,(a0)+       ; cy = -1.25 in 3.13 fixed point
+        move.l #0,(a0)+            ; xi = 0
+        move.l #0,(a0)+            ; yi = 0
+        move.l #$44,(a0)+          ; xinc = 3.2 / 384
+        move.l #$55,(a0)+          ; yinc = 2.5 / 240
+        move.l #0,gpu_mode         ; Op 0 = 'mandel' in antelope.gas
+        lea demons,a0
+        jsr gpurun
+        jsr gpuwait
+        bsr vlm_randpal            ; Randomise CLUT palette cycling speeds.
+        moveq #0,d7                ; 0 = Mandelbrot mode (fire randomises palette).
+        bra vlm_clut_show
+
+vlm_siner:
+        jsr InitBeasties
+        move #-1,db_on             ; Disable 16-bit double-buffer swap.
+        jsr siner                  ; Render 8-bit sine plasma into screen3.
+        moveq #1,d7                ; 1 = Sine plasma mode (fire generates new plasma).
+
+vlm_clut_show:
+        lea beasties,a0            ; Slot 0 = 384x240 8-bit CLUT screen3.
+        move.l #screen3,d2
+        move #SIDE,d0
+        sub palside,d0
+        swap d0
+        clr d0
+        move #TOP,d1
+        add paltop,d1
+        swap d1
+        clr d1
+        move #5,d5                 ; ObTypes[5] = 384x240 8-bit CLUT.
+        move #$24,d3
+        move #$24,d4
+        jsr makeit
+        move.l #mandfx,fx          ; Live psychedelic CLUT cycling in Frame VBL.
+
+vlm_clut_lp:
+        tst z                      ; Hard reset?
+        bne vlm_clut_ex
+        btst.b #0,pad_now+1        ; '*' exits back to VLM menu.
+        bne vlm_clut_ex
+        btst.b #1,pad_now+2        ; Option exits back to VLM menu.
+        bne vlm_clut_ex
+        move.l pad_now,d0
+        and.l #allbutts,d0         ; Fire regenerates plasma or randomises palette.
+        beq vlm_clut_lp
+        move d7,-(a7)
+        tst d7
+        beq vlm_clut_rp
+        jsr siner
+        bra vlm_clut_db
+vlm_clut_rp:
+        bsr vlm_randpal
+vlm_clut_db:
+        move (a7)+,d7
+        bsr vlm_waitrel
+        bra vlm_clut_lp
+
+vlm_clut_ex:
+        move.l #rrts,fx            ; Stop CLUT cycling.
+        clr CLUT                   ; Restore default CLUT entries (as in Init).
+        clr CLUT+8
+        move #$ffff,CLUT+10
+        move #$88ff,CLUT+2
+        rts
+
+vlm_randpal:
+        jsr rannum
+        swap d0
+        lsr.l #6,d0
+        move.l d0,palad0
+        jsr rannum
+        move d0,palad2
+        jsr rannum
+        swap d0
+        lsr.l #6,d0
+        move.l d0,palad3
+        rts
+
+; *******************************************************************
 ; settrue3
 ; Create the second entry in the beasties object list. It's a full-screen
 ; object.
-;
-; do Mandelbrot-sets and stuff; the Pause Mode demos
 ; *******************************************************************
-mandy:
 settrue3:
         move #TOP,d1               ; Set the Y position.
 settrue33:
@@ -8125,9 +8321,12 @@ scapa:
         movem.l (a7)+,d0-d4        ; Restore stashed values from the stack.
         move.l demo_routine,a0
         jsr (a0)
+        tst z
+        bne mp_done
         btst.b #0,pad_now+1
-        ;	bne fxsel			;go select a new effect if player hits option
-        bne mandy
+        bne mp_done
+        btst.b #1,pad_now+2
+        bne mp_done
         bra scapa
     
 ; *******************************************************************
@@ -8141,13 +8340,19 @@ mp_scapa:
         movem.l d0-d4,-(a7)        ; Stash some values in the stack so we can restore them later.
         bsr db                     ; sync with frame int, receive new drawscreen base
         movem.l (a7)+,d0-d4        ; Restore stashed values from the stack.
+        lea _web,a6                ; Ensure a6 is valid/even-aligned (needed by draw_spulsar).
         move.l demo_routine,a0
         jsr (a0)
         move #1,screen_ready       ; Signal to 'Frame' that we have a screen ready for display.
-        btst.b #0,pad_now+1
-        ;	bne fxsel			;go select a new effect if player hits option
-        bne mandy
+        tst z                      ; Hard reset requested?
+        bne mp_done
+        btst.b #0,pad_now+1        ; '*' exits effect back to VLM menu.
+        bne mp_done
+        btst.b #1,pad_now+2        ; 'Option' exits effect back to VLM menu.
+        bne mp_done
         bra mp_scapa
+mp_done:
+        rts
     
     
 ; *******************************************************************
@@ -15022,12 +15227,20 @@ pausing:
         ;	bne psing
         ;	add.b #1,camry+1
 psing:
-        ;	btst.b #1,pad_now+2	;look for Option
-        ;	beq not_opt
-        ;	move.l #rrts,routine
-        ;	move.l #mandy,_demo
-        ;	move #1,term
-        ;	rts			;Exit to do some demos
+        btst.b #1,pad_now+2        ; Look for Option pressed during Pause
+        beq not_opt
+        clr pawsed                 ; Exit paused state so Frame & menus run normally
+        clr.l paws                 ; Clear saved pause routine
+        move #-1,vadj              ; Hide volume adjust display
+        move.b vols,d0             ; Restore music volume for VLM mode
+        and.l #$ff,d0
+        clr d1
+        jsr SET_VOLUME
+        jsr ENABLE_FX              ; Re-enable SFX for VLM menu
+        move.l #rrts,routine
+        move.l #mandy,_demo        ; Switch top-level demo routine to VLM mode
+        move #1,term               ; Exit current mainloop to dloop -> mandy
+        rts                        ; Exit to do some demos
     
 not_opt:
         move.l pad_now,d0
@@ -22980,6 +23193,410 @@ dudes:       dc.b "tempest dudes",0
 keyh1:       dc.b "player access keys",0
 keyh2:       dc.b "choose yourself",0
 warp2msg:    dc.b "STAY ON THE GREEN TRACK",0
+
+; *******************************************************************
+; VLM / Effects Editor 3D plane demo routines
+; Placed at the end of .text to keep earlier 16-bit bsr branches in range.
+; *******************************************************************
+.even
+vlm_cycle_pic:
+        move.l pad_now,d0
+        and.l #abutton|bbutton,d0
+        beq vlm_cp_rel
+        tst pc_2
+        bne vlm_cp_get
+        move #1,pc_2
+        add #1,pc_1
+        cmp #6,pc_1
+        blt vlm_cp_get
+        clr pc_1
+        bra vlm_cp_get
+vlm_cp_rel:
+        clr pc_2
+vlm_cp_get:
+        move pc_1,d0
+        lsl #2,d0
+        lea vlm_pics,a0
+        move.l 0(a0,d0.w),d0
+        move.l d0,in_buf
+        rts
+
+; *******************************************************************
+; vlm_scarper
+; Hidden 3D perspective sprite-sheet plane flyover (antelope.gas mode 3).
+; D-Pad: Left/Right = rotate, Up/Down = X scale.
+; Fire C + D-Pad: Left/Right = altitude, Up/Down = Y scale.
+; Fire A/B: cycle sprite sheets (pic2..pic6, pic).
+; *******************************************************************
+vlm_scarper:
+        move.l #(PITCH1|PIXEL16|WID320),source_flags
+        move.l #(PITCH1|PIXEL16|WID384),dest_flags
+        move.l #3,gpu_mode         ; Op 3 = 'scarper' in antelope.gas
+        clr pc_1                   ; Start on pic2 (beasty4.cry)
+        clr pc_2
+        move.l #$a00000,pongx
+        move.l #$640000,pongy
+        move.l #$180000,pongz      ; Hover height above plane (16:16)
+        move.l #$10000,pongxv
+        move.l #$c000,pongyv
+        clr pongang
+        move.l #$100,pongscale
+        move.l #$100,pongscale2
+        lea in_buf,a0
+        move.l #pic2,(a0)+         ; +0: source sprite sheet
+        move.l #384,(a0)+          ; +4: dest width
+        move.l #144,d0
+        add palfix1,d0
+        move.l d0,(a0)+            ; +8: dest height (horizon to bottom)
+        move.l pongscale,(a0)+     ; +12: X scale (8:8)
+        move.l pongscale2,(a0)+    ; +16: Y scale (8:8)
+        clr.l (a0)+                ; +20: angle in brads (low word = pongang)
+        move.l pongx,(a0)+         ; +24: camera X (16:16)
+        move.l pongy,(a0)+         ; +28: camera Y (16:16)
+        move.l pongz,(a0)+         ; +32: hover height (16:16)
+        move.l #$00600000,(a0)+    ; +36: dest offset (Y=96, X=0)
+        move.l #vlm_scarper_cb,demo_routine
+        jmp demorun
+
+vlm_scarper_cb:
+        jsr scarper                ; Auto-glide (pingpong) + joypad controls
+        move.l pongz,d0            ; Clamp hover altitude to safe positive range
+        cmp.l #$040000,d0
+        bge vlm_sc_z1
+        move.l #$040000,d0
+vlm_sc_z1:
+        cmp.l #$400000,d0
+        ble vlm_sc_z2
+        move.l #$400000,d0
+vlm_sc_z2:
+        move.l d0,pongz
+        move.l d0,in_buf+32
+        bsr vlm_clamp_scales
+        bra vlm_cycle_pic
+
+vlm_clamp_scales:
+        move.l pongscale,d0
+        cmp.l #$10,d0
+        bge vlm_cs1
+        move.l #$10,d0
+vlm_cs1:
+        cmp.l #$400,d0
+        ble vlm_cs2
+        move.l #$400,d0
+vlm_cs2:
+        move.l d0,pongscale
+        move.l d0,in_buf+12
+        move.l pongscale2,d0
+        cmp.l #$10,d0
+        bge vlm_cs3
+        move.l #$10,d0
+vlm_cs3:
+        cmp.l #$400,d0
+        ble vlm_cs4
+        move.l #$400,d0
+vlm_cs4:
+        move.l d0,pongscale2
+        move.l d0,in_buf+16
+        rts
+
+; *******************************************************************
+; vlm_voxel
+; Hidden Comanche-style VoxelSpace terrain flyover (antelope.gas mode 4).
+; Uses sinethang in screen3 as 8-bit heightmap/texture, double-buffered
+; 8-bit CLUT display in screen1/screen4, prevline buffer at field1.
+; D-Pad: Left/Right = rotate, Up/Down = X scale.
+; Fire C + D-Pad: Left/Right = altitude, Up/Down = Y scale.
+; Fire A/B: generate new sine terrain & CLUT palette.
+; *******************************************************************
+vlm_voxel:
+        jsr InitBeasties
+        move #-1,db_on             ; Disable 16-bit double-buffer swap.
+        clr pc_1                   ; Backbuffer toggle (0=screen1, 1=screen4).
+        clr pc_2                   ; Button latch.
+        move.l #$a00000,pongx
+        move.l #$640000,pongy
+        move.l #$300000,pongz      ; Safe base height (>= $240000 avoids div/0).
+        move.l #$10000,pongxv
+        move.l #$c000,pongyv
+        clr pongang
+        move.l #$80,pongscale
+        move.l #$80,pongscale2
+        bsr vlm_vox_gen            ; Render sinethang heightmap & init in_buf.
+        lea beasties,a0            ; Slot 0 = 384x240 8-bit CLUT display.
+        move.l #screen4,d2
+        move #SIDE,d0
+        sub palside,d0
+        swap d0
+        clr d0
+        move #TOP,d1
+        add paltop,d1
+        swap d1
+        clr d1
+        move #5,d5                 ; ObTypes[5] = 384x240 8-bit CLUT.
+        move #$24,d3
+        move #$24,d4
+        jsr makeit
+        move.l #mandfx,fx          ; Live CLUT cycling in Frame VBL.
+
+vlm_vox_lp:
+        tst z
+        bne vlm_vox_ex
+        btst.b #0,pad_now+1        ; '*' exits back to VLM menu.
+        bne vlm_vox_ex
+        btst.b #1,pad_now+2        ; Option exits back to VLM menu.
+        bne vlm_vox_ex
+        move.l #screen1,d0         ; Choose 8-bit backbuffer (screen1 or screen4).
+        tst pc_1
+        beq vlm_vox_buf
+        move.l #screen4,d0
+vlm_vox_buf:
+        move.l d0,gpu_screen
+        lea demons,a0
+        jsr gpurun                 ; Run voxel renderer (mode 4).
+        jsr gpuwait
+        jsr WaitBlit
+        move frames,d0             ; Sync buffer swap to VBL.
+vlm_vox_vs:
+        cmp frames,d0
+        beq vlm_vox_vs
+        move.l gpu_screen,beasties+16
+        eor #1,pc_1
+        jsr scarper                ; Update camera via pingpong + joypad.
+        move.l pongz,d0            ; Clamp height >= $240000 so div never hits 0.
+        cmp.l #$240000,d0
+        bge vlm_vx_z1
+        move.l #$240000,d0
+vlm_vx_z1:
+        cmp.l #$600000,d0
+        ble vlm_vx_z2
+        move.l #$600000,d0
+vlm_vx_z2:
+        move.l d0,pongz
+        move.l d0,in_buf+32
+        bsr vlm_clamp_scales
+        move.l pad_now,d0          ; Fire A/B generates new terrain.
+        and.l #abutton|bbutton,d0
+        beq vlm_vx_rel
+        tst pc_2
+        bne vlm_vox_lp
+        move #1,pc_2
+        bsr vlm_vox_gen
+        bra vlm_vox_lp
+vlm_vx_rel:
+        clr pc_2
+        bra vlm_vox_lp
+
+vlm_vox_ex:
+        jmp vlm_clut_ex
+
+vlm_vox_gen:
+        jsr siner                  ; Render 8-bit sine plasma into screen3.
+        move.l #(PITCH1|PIXEL8|WID384),source_flags
+        move.l #4,gpu_mode         ; Op 4 = 'voxel' in antelope.gas.
+        lea in_buf,a0
+        move.l #screen3,(a0)+      ; +0: texture screen (8-bit 384x240)
+        move.l #96,(a0)+           ; +4: dest width in 4px voxels (96*4=384)
+        move.l #48,(a0)+           ; +8: depth rows
+        move.l pongscale,(a0)+     ; +12: X scale (8:8)
+        move.l pongscale2,(a0)+    ; +16: Y scale (8:8)
+        clr.l (a0)+                ; +20: angle in brads
+        move pongang,in_buf+22
+        move.l pongx,(a0)+         ; +24: camera X (16:16)
+        move.l pongy,(a0)+         ; +28: camera Y (16:16)
+        move.l pongz,(a0)+         ; +32: base hover height (16:16)
+        move.l #$0400,(a0)+        ; +36: elevation multiplier
+        move.l #field1,(a0)+       ; +40: prevline buffer (96 words)
+        move.l #screen3,(a0)+      ; +44: heightmap screen (8-bit 384x240)
+        rts
+
+; *******************************************************************
+; vlm_mode7
+; Hidden dual-plane (floor + ceiling) Mode 7 flyover (ox.gas mode 1).
+; D-Pad: Up/Down = altitude, Left/Right = flight speed.
+; Fire A/B: cycle sprite sheets (pic4, pic5, pic6, pic, pic2, pic3).
+; *******************************************************************
+vlm_mode7:
+        move #2,pc_1               ; Start on pic4 (swirly bonus texture).
+        clr pc_2
+        move.l #$600000,m7x        ; Front-edge plane height.
+        clr.l m7y
+        move.l #$140000,m7z        ; Horizon depth.
+        clr.l grnd
+        move.l #$18000,grndvel     ; Forward scroll speed.
+        move.l #vlm_mode7_cb,demo_routine
+        jmp mp_demorun
+
+vlm_mode7_cb:
+        move.l #0,gpu_mode         ; Clear 16-bit screen via 'undraw'.
+        move.l #(PITCH1|PIXEL16|WID384|XADDPHR),dest_flags
+        move.l #$0,backg
+        lea fastvector,a0
+        jsr gpurun
+        jsr gpuwait
+
+        move m7y,d1                ; Smoothly oscillate horizontal centre.
+        and #$1ff,d1
+        sub #$ff,d1
+        bpl vlm_m7_1
+        neg d1
+vlm_m7_1:
+        sub #$7f,d1
+        add #$a0,d1
+        swap d1
+        clr d1
+
+        bsr vlm_cycle_pic          ; d0 = selected sprite sheet pointer.
+        move.l #1,gpu_mode         ; Op 1 = 'mode7' in ox.gas.
+        lea in_buf,a0
+        move.l d0,(a0)+            ; +0: source sprite sheet
+        move.l m7z,(a0)+           ; +4: max Z
+        move grnd,d0
+        and.l #$1ff,d0
+        swap d0
+        move.l d0,(a0)+            ; +8: scroll offset
+        move.l m7x,(a0)+           ; +12: floor height (+m7x)
+        move.l #0,(a0)+            ; +16: horizon height
+        move.l d1,(a0)+            ; +20: horizontal centre
+        move frames,d0
+        and.l #$ff,d0
+        move.l d0,(a0)+            ; +24: ripple phase
+        lea bovine,a0
+        jsr gpurun                 ; Draw floor plane.
+        jsr gpuwait
+
+        lea in_buf,a0
+        move.l m7x,d0
+        neg.l d0
+        move.l d0,12(a0)           ; Negate height for mirrored ceiling plane.
+        lea bovine,a0
+        jsr gpurun                 ; Draw ceiling plane.
+        jsr gpuwait
+
+        add #1,m7y
+        move.l grndvel,d0
+        add.l d0,grnd
+
+        move.b pad_now+1,d0        ; D-pad controls: Up/Down=height, L/R=speed.
+        btst #4,d0
+        beq vlm_m7_dn
+        add.l #$20000,m7x
+        cmp.l #$c00000,m7x
+        ble vlm_m7_lr
+        move.l #$c00000,m7x
+        bra vlm_m7_lr
+vlm_m7_dn:
+        btst #5,d0
+        beq vlm_m7_lr
+        sub.l #$20000,m7x
+        cmp.l #$200000,m7x
+        bge vlm_m7_lr
+        move.l #$200000,m7x
+vlm_m7_lr:
+        btst #6,d0
+        beq vlm_m7_rt
+        sub.l #$2000,grndvel
+        cmp.l #-$40000,grndvel
+        bge vlm_m7_done
+        move.l #-$40000,grndvel
+        rts
+vlm_m7_rt:
+        btst #7,d0
+        beq vlm_m7_done
+        add.l #$2000,grndvel
+        cmp.l #$40000,grndvel
+        ble vlm_m7_done
+        move.l #$40000,grndvel
+vlm_m7_done:
+        rts
+
+; *******************************************************************
+; vlm_roto
+; Full-screen sprite-sheet rotozoomer (antelope.gas mode 2 = scar).
+; D-Pad: Left/Right = rotate, Up/Down = X scale.
+; Fire C + Up/Down = Y scale. Fire A/B = cycle sprite sheets.
+; *******************************************************************
+vlm_roto:
+        move.l #(PITCH1|PIXEL16|WID320),source_flags
+        move.l #(PITCH1|PIXEL16|WID384),dest_flags
+        move.l #2,gpu_mode         ; Op 2 = 'scar' in antelope.gas.
+        clr pc_1
+        clr pc_2
+        move.l #$a00000,pongx
+        move.l #$640000,pongy
+        move.l #$c000,pongxv
+        move.l #$8000,pongyv
+        clr pongang
+        move.l #$180,pongscale
+        move.l #$180,pongscale2
+        lea in_buf,a0
+        move.l #pic2,(a0)+         ; +0: source sprite sheet
+        move.l #384,(a0)+          ; +4: dest width
+        move.l #240,d0
+        add palfix1,d0
+        move.l d0,(a0)+            ; +8: dest height
+        move.l pongscale,(a0)+     ; +12: X scale (8:8)
+        move.l pongscale2,(a0)+    ; +16: Y scale (8:8)
+        clr.l (a0)+                ; +20: angle in brads
+        move.l pongx,(a0)+         ; +24: centre X (16:16)
+        move.l pongy,(a0)+         ; +28: centre Y (16:16)
+        clr.l (a0)+                ; +32: dest offset = 0
+        clr.l (a0)+                ; +36: delta_i = 0 (no fade)
+        move.l #vlm_roto_cb,demo_routine
+        jmp demorun
+
+vlm_roto_cb:
+        jsr pingpong               ; Auto-glide + D-pad rotate/scale.
+        move.b pad_now+1,d0        ; Auto-rotate slowly when Left/Right idle.
+        and.b #$c0,d0
+        bne vlm_rt_ang
+        btst #0,frames+1
+        bne vlm_rt_ang
+        add #1,pongang
+vlm_rt_ang:
+        move pongang,in_buf+22
+        move.l pongx,in_buf+24
+        move.l pongy,in_buf+28
+        clr.l in_buf+32
+        bsr vlm_clamp_scales
+        bra vlm_cycle_pic
+
+; *******************************************************************
+; VLM / Effects Editor menu tables and strings
+; *******************************************************************
+.even
+vlm_pics:    dc.l pic2,pic3,pic4,pic5,pic6,pic
+vlm_pages:   dc.l vlm_opt1,vlm_opt2,vlm_opt3,vlm_opt4
+vlm_funcs:   dc.l feedme,feedme4,feedme5,vlm_next,vlm_exit
+             dc.l feedme3,feedme2,stunnel,sflipper,vlm_next
+             dc.l vlm_mandel,vlm_siner,sthang,ppolyr2,vlm_next
+             dc.l vlm_scarper,vlm_voxel,vlm_mode7,vlm_roto,vlm_page0
+vlm_opt1:    dc.l vlmt1,vlmt2,vlm1s1,vlm1s2,vlm1s3,vlmt3,o3s3,0
+vlm_opt2:    dc.l vlmt3,vlmt4,vlm2s1,vlm2s2,vlm2s3,vlm2s4,vlmt3,0
+vlm_opt3:    dc.l vlmt5,vlmt4,vlm3s1,vlm3s2,vlm3s3,vlm3s4,vlmt3,0
+vlm_opt4:    dc.l vlmt6,vlmt4,vlm4s1,vlm4s2,vlm4s3,vlm4s4,vlm3s5,0
+vlmt1:       dc.b "virtual light",0
+vlmt2:       dc.b "effects editor",0
+vlmt3:       dc.b "more effects",0
+vlmt4:       dc.b "option exits fx",0
+vlmt5:       dc.b "classic demos",0
+vlmt6:       dc.b "3d plane demos",0
+vlm1s1:      dc.b "feedback shapes",0
+vlm1s2:      dc.b "feedback pyramid",0
+vlm1s3:      dc.b "feedback tiles",0
+vlm2s1:      dc.b "feedback polys",0
+vlm2s2:      dc.b "feedback logo",0
+vlm2s3:      dc.b "chevron tunnel",0
+vlm2s4:      dc.b "shape viewer",0
+vlm3s1:      dc.b "mandelbrot set",0
+vlm3s2:      dc.b "sine plasma",0
+vlm3s3:      dc.b "chevron ring",0
+vlm3s4:      dc.b "poly editor",0
+vlm3s5:      dc.b "back to page 1",0
+vlm4s1:      dc.b "plane flyover",0
+vlm4s2:      dc.b "voxel terrain",0
+vlm4s3:      dc.b "mode 7 planes",0
+vlm4s4:      dc.b "sprite rotozoom",0
+.even
 
 pobj:   dc.w 10
         dc.w -4,-4,-2

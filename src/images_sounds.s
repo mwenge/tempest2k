@@ -411,7 +411,7 @@ sample_dummy:
         .incbin "sounds/samples/15"
 
 ; This contains fragments of sample data.
-; sample 28
-        .incbin "incbin/paddingaftersamples.bin"
+; sample 28 (trimmed to $2788 bytes to keep the cartridge ROM at exactly 2 MB)
+        .incbin "incbin/paddingaftersamples.bin", $2788
 
 ; vim:ft=asm68k ts=2
