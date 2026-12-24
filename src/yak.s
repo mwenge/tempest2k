@@ -8125,6 +8125,7 @@ scapa:
         move.l demo_routine,a0
         jsr (a0)
         btst.b #0,pad_now+1
+        ;	bne fxsel			;go select a new effect if player hits option
         bne mandy
         bra scapa
     
@@ -8143,6 +8144,7 @@ mp_scapa:
         jsr (a0)
         move #1,screen_ready       ; Signal to 'Frame' that we have a screen ready for display.
         btst.b #0,pad_now+1
+        ;	bne fxsel			;go select a new effect if player hits option
         bne mandy
         bra mp_scapa
     
@@ -15014,6 +15016,17 @@ budb:
 ; *******************************************************************
 pausing:
         add #1,pframes
+        ;	move frames,d0
+        ;	and #1,d0
+        ;	bne psing
+        ;	add.b #1,camry+1
+psing:
+        ;	btst.b #1,pad_now+2	;look for Option
+        ;	beq not_opt
+        ;	move.l #rrts,routine
+        ;	move.l #mandy,_demo
+        ;	move #1,term
+        ;	rts			;Exit to do some demos
     
 not_opt:
         move.l pad_now,d0
