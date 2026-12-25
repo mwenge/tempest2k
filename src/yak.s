@@ -524,9 +524,9 @@
 
         screensize   EQU $34800               ;was $2d000 for old 240-pixel-high screens
         TIMERINTBIT  equ 3
-        samtab       EQU $9ac800
-        modbase      EQU $8d6800
-        tune1        EQU $8e6900
+        .extern samtab
+        .extern modbase
+        .extern tune1
 
 ; *******************************************************************
 ; Constants for the joystick controller.
@@ -609,7 +609,7 @@
 ; ----------------------------------------------------------------------------------------------------------------------
 ;
     
-        pic          EQU $820000   ; beasty3.cry
+        .extern pic                ; beasty3.cry
     
 ; *******************************************************************
 ; 'pic2' references the contents of the beasty4.cry file. It contains  the
@@ -654,7 +654,7 @@
 ;  .`^v) 'v<^v> .>}?l).  =%/   /xIr<-  =v)_  ^%cc%, ;l|"l+ _xI}%= ,*v%*c   \?"    /I\    ,c)    `|/   . ....
 ; ----------------------------------------------------------------------------------------------------------------------
     
-        pic2         EQU pic+$1f400   ; beasty4.cry
+        .extern pic2               ; beasty4.cry
     
 ; *******************************************************************
 ; 'pic3' references the contents of the beasty5.cry file. It contains  the
@@ -704,7 +704,8 @@
 ; llls{{rlccrs{rci)<)ii)><<>i>\)||<<))<i)|<iii>><<)ii)>\\\/^'''__''''____''''_______:'_':::::'':,:::':=+==/"=+""""//+/"""/
 ; ----------------------------------------------------------------------------------------------------------------------
     
-        pic3         EQU pic2+$1f400   ; beasty5.cry
+        .extern pic3               ; beasty5.cry
+        .extern pic3_atari         ; Atari logo offset in pic3
     
 ; *******************************************************************
 ; 'pic4' references the contents of the beasty6.cry file. It contains the
@@ -735,7 +736,7 @@
 ; <v%)<+"/=vrx%>)||)<>vi>)"<c*Jgwn7vsa![aooea77l%i\i"<tuu7{+:''^xaLLzc">i\x%tLooooa1]11i{TuFmor%|"\)vv><\||)>%x{v+"/"<|%i<
 ; ----------------------------------------------------------------------------------------------------------------------
     
-        pic4         EQU pic3+$25800   ; beasty6.cry
+        .extern pic4               ; beasty6.cry
     
 ; *******************************************************************
 ; 'pic5' references the contents of the beasty7.cry file. It contains the
@@ -779,7 +780,7 @@
 ;                                                                                             .;){!r_`?a?{i^`            \
 ;                                                                               .'''''''''''''_-`..`_'`...`-_'''''''''''_i
 ; ----------------------------------------------------------------------------------------------------------------------
-        pic5         EQU pic4+(640*128)   ; beasty7.cry
+        .extern pic5               ; beasty7.cry
     
 ; *******************************************************************
 ; 'pic6' references the contents of the beasty8.cry file. It contains the
@@ -819,13 +820,13 @@
 ; '':'''::,'-_::'':'-_____-::__-'':_-__-':__________-'`   -:. _;.      `:'::^`
 ; ----------------------------------------------------------------------------------------------------------------------
 ;
-        pic6         EQU pic5+(640*200)   ; beasty8.cry
+        .extern pic6               ; beasty8.cry
     
 ; *******************************************************************
 ; More constants used by the GPU
 ; *******************************************************************
         vpang        equ G_RAM+$f00   ; viewpoint angles
-        digits       EQU pic2+92800   ; start address of zero digit
+        .extern digits             ; start address of zero digit
         p_sines      equ $30000
         field1       equ $31000    ; space for the starfield
         gpu_sem      EQU $30100
@@ -3719,7 +3720,7 @@ optiondraw:
         move.l #$4000,16(a0)       ; R Amp
         move.l #$10000,20(a0)      ; L step
         move.l #$10000,24(a0)      ; R step
-        move.l #pic3+(640*11),(a0)   ; Select the atari logo in pic3 for display.
+        move.l #pic3_atari,(a0)    ; Select the atari logo in pic3 for display.
         add.l #$10000,pongx
         add.l #$12000,pongy
         jsr WaitBlit               ; Wait for the blitter to finish.
