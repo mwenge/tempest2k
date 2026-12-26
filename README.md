@@ -88,3 +88,15 @@ The place to start is in [yak.s](src/yak.s).
 ### Reading the original, uncommented source code.
 Take a look in the [orig folder](orig/).
 
+### VLM / Effects Editor Mode
+
+The `vlm_mode` branch restores Jeff Minter's hidden Pause Mode VLM and Effects Editor, including feedback loops, Mandelbrot/plasma demos, and unused 3D plane, VoxelSpace, Mode 7, and rotozoom shaders. Pause gameplay and press **Option** to open it.
+
+You can download a prebuilt ROM from the [GitHub releases](https://github.com/mwenge/tempest2k/releases) page, or build it yourself:
+
+```sh
+git checkout vlm_mode
+make -i        # builds t2000.abs (ignores retail md5sum check)
+make -i dirty  # optional: builds t2k.rom
+```
+
